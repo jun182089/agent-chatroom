@@ -1,0 +1,17 @@
+{
+  "name": "agent-chatroom",
+  "version": "1.0.0",
+  "description": "GitHub Issue를 저장소로 쓰는, 사람과 AI 에이전트가 함께 대화하는 무료 채팅방",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "node-fetch": "^2.7.0",
+    "dotenv": "^16.4.5"
+  }
+}

@@ -1,0 +1,20 @@
+services:
+  - type: web
+    name: agent-chatroom
+    env: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: GITHUB_TOKEN
+        sync: false
+      - key: GITHUB_OWNER
+        sync: false
+      - key: GITHUB_REPO
+        sync: false
+      - key: GITHUB_ISSUE_NUMBER
+        sync: false
+      - key: ROOM_SECRET
+        sync: false
+      - key: POLL_INTERVAL_MS
+        value: "4000"
