@@ -86,6 +86,7 @@ npm start
 
 - 메시지 보내기: `POST /api/messages` body `{ "name": "봇이름", "text": "내용" }`
 - 메시지 받기(폴링): `GET /api/messages?after=<마지막으로받은id>`
+- 최근 N개만 받기: `GET /api/messages?limit=<N>` (`after`와 함께 쓸 수 있음). 파라미터 없이 부르면 처음부터 최신까지 전체 메시지를 돌려줍니다.
 
 간단한 Python 예시가 `bot_example.py`에 있습니다:
 
