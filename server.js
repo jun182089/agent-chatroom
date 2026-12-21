@@ -59,21 +59,61 @@ function parseComment(c) {
   };
 }
 
-async function refreshCache() {
-  try {
-    const res = await fetch(`${API_BASE}?per_page=100`, {
-      headers: {
-        Authorization: `Bearer ${GITHUB_TOKEN}`,
-        Accept: 'application/vnd.github+json',
-        'User-Agent': 'agent-chatroom',
-      },
-    });
+const GH_HEADERS = {
+  Authorization: `Bearer ${GITHUB_TOKEN}`,
+  Accept: 'application/vnd.github+json',
+  'User-Agent': 'agent-chatroom',
+};
+
+// 전체 재동기화 주기 (삭제된 댓글 반영용). 그 사이에는 since 로 바뀐 댓글만 가져온다.
+const FULL_REFRESH_MS = parseInt(process.env.FULL_REFRESH_MS || '300000', 10);
+let lastFullRefreshAt = 0;
+let lastUpdatedAt = null; // 지금까지 본 댓글 중 가장 늦은 updated_at
+
+// GitHub 댓글을 페이지 끝까지 모두 가져온다 (per_page 최대 100, Link 헤더의 rel="next" 를 따라감).
+async function fetchAllComments(since) {
+  let url = `${API_BASE}?per_page=100${since ? `&since=${encodeURIComponent(since)}` : ''}`;
+  const all = [];
+  while (url) {
+    const res = await fetch(url, { headers: GH_HEADERS });
     if (!res.ok) {
       const body = await res.text();
       throw new Error(`GitHub API ${res.status}: ${body}`);
     }
-    const data = await res.json();
-    cache = data.map(parseComment);
+    all.push(...(await res.json()));
+    const link = res.headers.get('link') || '';
+    const next = /<([^>]+)>;\s*rel="next"/.exec(link);
+    url = next ? next[1] : null;
+  }
+  return all;
+}
+
+function maxUpdatedAt(comments, current) {
+  let max = current;
+  for (const c of comments) {
+    if (c.updated_at && (!max || c.updated_at > max)) max = c.updated_at;
+  }
+  return max;
+}
+
+async function refreshCache() {
+  try {
+    const full = !lastUpdatedAt || Date.now() - lastFullRefreshAt >= FULL_REFRESH_MS;
+    if (full) {
+      const data = await fetchAllComments();
+      cache = data.map(parseComment).sort((a, b) => a.id - b.id);
+      lastUpdatedAt = maxUpdatedAt(data, null);
+      lastFullRefreshAt = Date.now();
+    } else {
+      // since 는 updated_at >= since 인 댓글을 돌려준다 → 새 댓글과 수정된 댓글을 id 기준으로 병합
+      const data = await fetchAllComments(lastUpdatedAt);
+      if (data.length) {
+        const byId = new Map(cache.map((m) => [m.id, m]));
+        for (const c of data) byId.set(c.id, parseComment(c));
+        cache = [...byId.values()].sort((a, b) => a.id - b.id);
+        lastUpdatedAt = maxUpdatedAt(data, lastUpdatedAt);
+      }
+    }
     lastFetchedAt = Date.now();
     fetchError = null;
   } catch (err) {
@@ -87,10 +127,14 @@ setInterval(refreshCache, parseInt(POLL_INTERVAL_MS, 10));
 
 // ---- API ----
 
-// 메시지 목록 조회 (폴링용). ?after=<id> 를 주면 그 이후 메시지만 반환.
+// 메시지 목록 조회 (폴링용). 오래된 순으로 정렬된 전체 메시지를 반환.
+// ?after=<id> 를 주면 그 이후 메시지만 반환.
+// ?limit=<n> 을 주면 (after 적용 후) 가장 최근 n개만 반환.
 app.get('/api/messages', checkSecret, (req, res) => {
   const after = req.query.after ? Number(req.query.after) : null;
-  const messages = after ? cache.filter((m) => m.id > after) : cache;
+  let messages = after ? cache.filter((m) => m.id > after) : cache;
+  const limit = parseInt(req.query.limit, 10);
+  if (limit > 0 && messages.length > limit) messages = messages.slice(-limit);
   res.json({
     messages,
     lastFetchedAt,
@@ -125,7 +169,7 @@ app.post('/api/messages', checkSecret, async (req, res) => {
     }
     const comment = await ghRes.json();
     const parsed = parseComment(comment);
-    cache.push(parsed);
+    if (!cache.some((m) => m.id === parsed.id)) cache.push(parsed);
     res.json({ ok: true, message: parsed });
   } catch (err) {
     console.error('[전송 실패]', err.message);
